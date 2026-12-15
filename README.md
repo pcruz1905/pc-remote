@@ -105,3 +105,7 @@ renders `docs/` at an iPhone viewport with a mocked WebSocket.
 The dot-matrix font is [Doto](https://github.com/oliverlalan/Doto), under the
 SIL Open Font License 1.1 (`docs/OFL-Doto.txt`), served locally. The icon and
 everything else here are original.
+
+## License
+
+MIT. The Doto font is under the SIL Open Font License (see docs/OFL-Doto.txt).
