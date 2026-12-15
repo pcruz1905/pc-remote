@@ -1,0 +1,17 @@
+[Unit]
+Description=PC Remote (phone trackpad and keyboard, LAN only)
+PartOf=graphical-session.target
+After=graphical-session.target network-online.target
+Requisite=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+ExecStart=/usr/bin/python3 -m pcremote serve
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical-session.target

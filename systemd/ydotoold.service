@@ -1,0 +1,13 @@
+[Unit]
+Description=ydotool input daemon for uid @UID@
+Documentation=https://github.com/ReimuNotMoe/ydotool
+After=user-runtime-dir@@UID@.service
+BindsTo=user-runtime-dir@@UID@.service
+
+[Service]
+ExecStart=/usr/bin/ydotoold --socket-path=/run/user/@UID@/.ydotool_socket --socket-own=@UID@:@GID@ --socket-perm=0600
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=user-runtime-dir@@UID@.service

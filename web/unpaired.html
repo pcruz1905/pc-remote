@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>PC Remote</title>
+<style>
+html,body{height:100%;margin:0;background:#000;color:#8a8f98;font:15px/1.5 -apple-system,system-ui,sans-serif}
+body{display:grid;place-items:center;padding:24px;box-sizing:border-box;text-align:center}
+b{display:block;margin-bottom:8px;color:#ededef;font:600 12px/1 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<p><b>Not paired</b>Open the pairing link shown on the PC.</p>
+<script>
+try {
+  var t = localStorage.getItem("pcr-token");
+  if (t && !/[?&]t=/.test(location.search)) location.replace("/?t=" + encodeURIComponent(t));
+} catch (e) {}
+</script>
+</body>
+</html>

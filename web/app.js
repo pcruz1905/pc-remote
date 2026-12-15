@@ -1,0 +1,287 @@
+"use strict";
+
+const TOKEN_KEY = "pcr-token";
+const PING_MS = 2000;
+const RECONNECT_MAX_MS = 4000;
+const TAP_MS = 220;
+const TAP_SLOP_PX = 9;
+const HOLD_MS = 420;
+const SCROLL_STEP_PX = 22;
+const BASE_GAIN = 1.5;
+const ACCEL_GAIN = 2.6;
+const ACCEL_FROM = 0.12;
+const ACCEL_SPAN = 1.4;
+
+const $ = (sel) => document.querySelector(sel);
+
+function storedToken() {
+  const fromUrl = new URLSearchParams(location.search).get("t");
+  try {
+    if (fromUrl) localStorage.setItem(TOKEN_KEY, fromUrl);
+    return fromUrl || localStorage.getItem(TOKEN_KEY);
+  } catch (error) {
+    if (error instanceof DOMException) return fromUrl;
+    throw error;
+  }
+}
+
+/* Haptic tick: toggling an iOS 18 switch input gives a light tap. Elsewhere, vibrate. */
+function haptic() {
+  if (navigator.vibrate) navigator.vibrate(8);
+  else $(".haptic").click();
+}
+
+/* Connection */
+
+const link = (() => {
+  const token = storedToken();
+  const status = $("#status");
+  const statusText = $("#status-text");
+  let socket = null;
+  let retryMs = 300;
+  let pingTimer = 0;
+
+  function setState(state, text) {
+    status.dataset.state = state;
+    statusText.textContent = text;
+  }
+
+  function connect() {
+    setState("connecting", "Connecting");
+    socket = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(token || "")}`);
+    socket.onopen = () => {
+      retryMs = 300;
+      setState("live", "Live");
+      ping();
+      pingTimer = setInterval(ping, PING_MS);
+    };
+    socket.onmessage = (event) => receive(JSON.parse(event.data));
+    socket.onclose = () => {
+      clearInterval(pingTimer);
+      setState("offline", "Offline");
+      setTimeout(connect, retryMs);
+      retryMs = Math.min(retryMs * 2, RECONNECT_MAX_MS);
+    };
+  }
+
+  function receive(msg) {
+    if (msg.k === "pong") setState("live", `${Math.max(1, Math.round(performance.now() - msg.id))} ms`);
+    if (msg.k === "err") toast(msg.m);
+  }
+
+  function ping() {
+    send({ k: "ping", id: Math.round(performance.now()) });
+  }
+
+  function send(msg) {
+    if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && socket && socket.readyState > WebSocket.OPEN) connect();
+  });
+
+  connect();
+  return { send };
+})();
+
+let toastTimer = 0;
+function toast(text) {
+  const el = $("#toast");
+  el.textContent = text;
+  el.classList.add("is-shown");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("is-shown"), 1400);
+}
+
+/* Trackpad */
+
+function centroid(touches) {
+  let x = 0;
+  let y = 0;
+  for (const t of touches) { x += t.clientX; y += t.clientY; }
+  return { x: x / touches.length, y: y / touches.length };
+}
+
+function gain(pxPerMs) {
+  const t = Math.min(Math.max((pxPerMs - ACCEL_FROM) / ACCEL_SPAN, 0), 1);
+  return BASE_GAIN + ACCEL_GAIN * t * t;
+}
+
+const pad = (() => {
+  const el = $("#pad");
+  const dot = $("#touch-dot");
+  const g = { fingers: 0, start: 0, moved: 0, last: null, lastT: 0, holdTimer: 0, dragging: false };
+  const out = { dx: 0, dy: 0, fx: 0, fy: 0, sx: 0, sy: 0, frame: 0 };
+
+  function flush() {
+    out.frame = 0;
+    const dx = Math.trunc(out.fx);
+    const dy = Math.trunc(out.fy);
+    if (dx || dy) {
+      out.fx -= dx;
+      out.fy -= dy;
+      link.send({ k: "m", x: dx, y: dy });
+    }
+  }
+
+  function queueMove(dx, dy) {
+    out.fx += dx;
+    out.fy += dy;
+    if (!out.frame) out.frame = requestAnimationFrame(flush);
+  }
+
+  function scroll(dx, dy) {
+    out.sx += dx;
+    out.sy += dy;
+    const steps = { x: Math.trunc(out.sx / SCROLL_STEP_PX), y: Math.trunc(out.sy / SCROLL_STEP_PX) };
+    if (!steps.x && !steps.y) return;
+    out.sx -= steps.x * SCROLL_STEP_PX;
+    out.sy -= steps.y * SCROLL_STEP_PX;
+    link.send({ k: "s", x: -steps.x, y: steps.y });
+  }
+
+  function showDot(touch) {
+    const r = el.getBoundingClientRect();
+    dot.style.transform = `translate(${touch.clientX - r.left}px, ${touch.clientY - r.top}px) scale(1)`;
+  }
+
+  function startHold() {
+    g.dragging = true;
+    el.classList.add("is-dragging");
+    link.send({ k: "d", b: "l", on: true });
+    haptic();
+  }
+
+  function endHold() {
+    if (!g.dragging) return;
+    g.dragging = false;
+    el.classList.remove("is-dragging");
+    link.send({ k: "d", b: "l", on: false });
+  }
+
+  el.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    const now = performance.now();
+    if (g.fingers === 0) { g.start = now; g.moved = 0; }
+    g.fingers = Math.max(g.fingers, e.touches.length);
+    g.last = centroid(e.touches);
+    g.lastT = now;
+    clearTimeout(g.holdTimer);
+    if (e.touches.length === 1 && !g.dragging) g.holdTimer = setTimeout(startHold, HOLD_MS);
+    el.classList.add("is-touching", "is-used");
+    showDot(e.touches[0]);
+  }, { passive: false });
+
+  el.addEventListener("touchmove", (e) => {
+    e.preventDefault();
+    const now = performance.now();
+    const c = centroid(e.touches);
+    const dx = c.x - g.last.x;
+    const dy = c.y - g.last.y;
+    const dist = Math.hypot(dx, dy);
+    g.moved += dist;
+    if (g.moved > TAP_SLOP_PX) clearTimeout(g.holdTimer);
+    if (g.fingers >= 2) {
+      if (e.touches.length >= 2) scroll(dx, dy);
+    } else {
+      const k = gain(dist / Math.max(now - g.lastT, 1));
+      queueMove(dx * k, dy * k);
+    }
+    g.last = c;
+    g.lastT = now;
+    showDot(e.touches[0]);
+  }, { passive: false });
+
+  function touchEnd(e) {
+    e.preventDefault();
+    if (e.touches.length > 0) { g.last = centroid(e.touches); return; }
+    clearTimeout(g.holdTimer);
+    const quick = performance.now() - g.start < TAP_MS + (g.fingers > 1 ? 80 : 0);
+    const isTap = quick && g.moved < TAP_SLOP_PX * g.fingers && !g.dragging;
+    if (isTap) {
+      link.send({ k: "c", b: g.fingers > 1 ? "r" : "l" });
+      haptic();
+    }
+    endHold();
+    g.fingers = 0;
+    out.sx = 0;
+    out.sy = 0;
+    el.classList.remove("is-touching");
+  }
+
+  el.addEventListener("touchend", touchEnd, { passive: false });
+  el.addEventListener("touchcancel", touchEnd, { passive: false });
+  return { endHold };
+})();
+
+/* Keyboard */
+
+(() => {
+  const input = $("#type-input");
+  const live = $("#live");
+  let sent = [];
+
+  const isLive = () => live.getAttribute("aria-pressed") === "true";
+
+  function typeDiff() {
+    const next = Array.from(input.value);
+    let common = 0;
+    while (common < sent.length && common < next.length && sent[common] === next[common]) common++;
+    const bs = sent.length - common;
+    const s = next.slice(common).join("");
+    if (bs || s) link.send({ k: "type", bs, s });
+    sent = next;
+  }
+
+  function reset() {
+    input.value = "";
+    sent = [];
+  }
+
+  input.addEventListener("input", () => { if (isLive()) typeDiff(); });
+
+  input.addEventListener("keydown", (e) => {
+    if (isLive() && e.key === "Backspace" && input.value === "") link.send({ k: "key", n: "backspace" });
+  });
+
+  $("#type-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (isLive()) link.send({ k: "key", n: "enter" });
+    else if (input.value) link.send({ k: "type", bs: 0, s: input.value });
+    reset();
+    haptic();
+  });
+
+  live.addEventListener("click", () => {
+    live.setAttribute("aria-pressed", String(!isLive()));
+    reset();
+    toast(isLive() ? "Types as you go" : "Types on send");
+  });
+})();
+
+/* Buttons, tabs */
+
+document.addEventListener("click", (e) => {
+  const key = e.target.closest("[data-key]");
+  const app = e.target.closest("[data-app]");
+  if (key) link.send({ k: "key", n: key.dataset.key });
+  if (app) {
+    link.send({ k: "app", n: app.dataset.app });
+    toast(app.dataset.app === "spotify" ? "Spotify" : `Opening ${app.querySelector(".app-name").textContent}`);
+  }
+  if (key || app) haptic();
+});
+
+(() => {
+  const tabs = Array.from(document.querySelectorAll(".tab"));
+  const thumb = $("#tab-thumb");
+  tabs.forEach((tab, index) => tab.addEventListener("click", () => {
+    tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("is-active", p.dataset.panel === tab.dataset.tab));
+    thumb.style.transform = `translateX(${index * 100}%)`;
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+  }));
+})();
+
+window.addEventListener("blur", () => pad.endHold());

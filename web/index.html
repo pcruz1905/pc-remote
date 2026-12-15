@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PC Remote">
+<meta name="theme-color" content="#000000">
+<meta name="format-detection" content="telephone=no">
+<title>PC Remote</title>
+<link rel="manifest" href="/manifest.webmanifest?t={{T}}">
+<link rel="apple-touch-icon" href="/icon.png?t={{T}}">
+<link rel="icon" href="/icon.svg?t={{T}}" type="image/svg+xml">
+<link rel="preload" href="/doto.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css?t={{T}}">
+<script src="/app.js?t={{T}}" defer></script>
+</head>
+<body>
+<main class="app">
+  <header class="bar">
+    <h1 class="brand">PC<span class="brand-dot"></span>REMOTE</h1>
+    <div class="status" id="status" data-state="connecting">
+      <span class="status-dot"></span>
+      <span class="status-text" id="status-text">Connecting</span>
+    </div>
+  </header>
+
+  <section class="pad" id="pad" aria-label="Trackpad">
+    <div class="pad-grid"></div>
+    <div class="pad-hint" id="pad-hint">
+      <p class="pad-hint-title">Trackpad</p>
+      <p>Tap to click. Two fingers to scroll or right click. Hold to drag.</p>
+    </div>
+    <div class="pad-mode" id="pad-mode">Drag</div>
+    <span class="touch-dot" id="touch-dot"></span>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="keys" aria-selected="true">Keys</button>
+    <button class="tab" role="tab" data-tab="apps" aria-selected="false">Apps</button>
+    <button class="tab" role="tab" data-tab="media" aria-selected="false">Media</button>
+    <span class="tab-thumb" id="tab-thumb"></span>
+  </nav>
+
+  <section class="panels">
+    <div class="panel is-active" data-panel="keys">
+      <form class="type-row" id="type-form" autocomplete="off">
+        <input class="type-input" id="type-input" type="text" inputmode="text" enterkeyhint="send"
+               placeholder="Type on the PC" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button class="chip" type="button" id="live" aria-pressed="true"><span class="chip-dot"></span>Live</button>
+        <button class="send" type="submit" aria-label="Send">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+        </button>
+      </form>
+      <div class="keys">
+        <button class="key" data-key="esc">Esc</button>
+        <button class="key" data-key="tab">Tab</button>
+        <button class="key" data-key="super">Super</button>
+        <button class="key" data-key="backspace" aria-label="Backspace">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h10v12H9l-5-6zM12 10l4 4M16 10l-4 4"/></svg>
+        </button>
+        <button class="key key-wide" data-key="enter">Enter</button>
+      </div>
+      <div class="keys">
+        <button class="key" data-key="left" aria-label="Left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <button class="key" data-key="up" aria-label="Up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+        <button class="key" data-key="down" aria-label="Down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button class="key" data-key="right" aria-label="Right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="keys keys-combo">
+        <button class="key" data-key="ctrl+c"><small>Ctrl</small>C</button>
+        <button class="key" data-key="ctrl+v"><small>Ctrl</small>V</button>
+        <button class="key" data-key="ctrl+l"><small>Ctrl</small>L</button>
+        <button class="key" data-key="ctrl+t"><small>Ctrl</small>T</button>
+        <button class="key" data-key="ctrl+w"><small>Ctrl</small>W</button>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="apps">
+      <div class="apps">
+        <button class="app-tile" data-app="firefox">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z"/></svg>
+          <span class="app-name">Firefox</span>
+          <span class="app-sub">Open</span>
+        </button>
+        <button class="app-tile" data-app="kitty">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M7.5 10l3 2.5-3 2.5M12.5 15h4"/></svg>
+          <span class="app-name">Kitty</span>
+          <span class="app-sub">Open</span>
+        </button>
+        <button class="app-tile" data-app="spotify">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9v6M9 6v12M13 8.5v7M17 10.5v3M20 11.5v1"/></svg>
+          <span class="app-name">Spotify</span>
+          <span class="app-sub">Show or hide</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="media">
+      <div class="transport">
+        <button class="round" data-key="prev" aria-label="Previous">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12M18 6l-8 6 8 6z"/></svg>
+        </button>
+        <button class="round round-main" data-key="play" aria-label="Play or pause">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5l7 6.5-7 6.5zM16.5 6v12M20 6v12"/></svg>
+        </button>
+        <button class="round" data-key="next" aria-label="Next">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 6v12M6 6l8 6-8 6z"/></svg>
+        </button>
+      </div>
+      <div class="volume">
+        <span class="label">Volume</span>
+        <div class="volume-keys">
+          <button class="key" data-key="voldown" aria-label="Volume down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+          <button class="key" data-key="mute">Mute</button>
+          <button class="key" data-key="volup" aria-label="Volume up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <p class="toast" id="toast" role="status"></p>
+  <label class="haptic" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
+</main>
+</body>
+</html>
