@@ -398,3 +398,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0s !important; animation: none !important; }
 }
+
+button:not(.tab) { position: relative; }
+.tap { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; opacity: 0; }
+.tap input { width: 100%; height: 100%; margin: 0; pointer-events: none; }

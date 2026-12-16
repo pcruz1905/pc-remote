@@ -311,7 +311,6 @@ const pad = (() => {
     if (isLive()) link.send({ k: "key", n: "enter" });
     else if (input.value) link.send({ k: "type", bs: 0, s: input.value });
     reset();
-    haptic();
   });
 
   live.addEventListener("click", () => {
@@ -331,7 +330,25 @@ document.addEventListener("click", (e) => {
     link.send({ k: "app", n: app.dataset.app });
     toast(app.dataset.app === "spotify" ? "Spotify" : `Opening ${app.querySelector(".app-name").textContent}`);
   }
-  if (key || app) haptic();
+});
+
+/* iOS 26.5 only plays a haptic when the finger itself lands on a switch, so every button carries an invisible one. */
+document.querySelectorAll("button").forEach((button) => {
+  if (button.type === "submit") {
+    button.type = "button";
+    button.addEventListener("click", () => button.form.requestSubmit());
+  }
+  const label = document.createElement("label");
+  label.className = "tap";
+  label.setAttribute("aria-hidden", "true");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.tabIndex = -1;
+  input.setAttribute("switch", "");
+  input.addEventListener("click", (e) => e.stopPropagation());
+  label.append(input);
+  label.addEventListener("click", () => { if (navigator.vibrate) navigator.vibrate(8); });
+  button.append(label);
 });
 
 (() => {
