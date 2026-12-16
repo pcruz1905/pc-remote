@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 WEB = Path(__file__).resolve().parent.parent / "web"
 MAX_HEADER = 8192
 MAX_MESSAGES_PER_S = 400
+IDLE_TIMEOUT_S = 6
 COOKIE_MAX_AGE_S = 365 * 24 * 3600
 
 STATIC = {
@@ -38,6 +39,11 @@ BASE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
 }
+
+
+def logged_path(path: str) -> str:
+    """A path safe to log: only known routes are written, so a token in a malformed URL never is."""
+    return path if path in STATIC or path in ("/", "/ws", "/manifest.webmanifest") else "<other>"
 
 
 @dataclass(frozen=True)
@@ -120,7 +126,7 @@ class App:
             return
         if not auth.matches(self._presented_token(request), self._token):
             self._limiter.record(request.peer)
-            log.info("401 %s %s from %s", request.method, request.path, request.peer)
+            log.info("401 %s %s from %s", request.method, logged_path(request.path), request.peer)
             writer.write(response(401, {"Content-Type": "text/html; charset=utf-8"}, self._unauthorized))
             return
         if request.method != "GET":
@@ -175,7 +181,7 @@ class App:
         window_start, count = time.monotonic(), 0
         try:
             while True:
-                opcode, payload = await ws.read_frame(reader)
+                opcode, payload = await asyncio.wait_for(ws.read_frame(reader), IDLE_TIMEOUT_S)
                 if opcode == ws.OP_CLOSE:
                     writer.write(ws.encode(ws.OP_CLOSE, payload[:2]))
                     return
@@ -192,6 +198,8 @@ class App:
                     await self._dispatch(payload, held, writer)
         except ws.ProtocolError as error:
             log.warning("websocket protocol error: %s", error)
+        except TimeoutError:
+            log.info("websocket idle for %ss, closing", IDLE_TIMEOUT_S)
         finally:
             self._executor.release(held)
 

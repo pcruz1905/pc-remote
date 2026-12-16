@@ -2,7 +2,9 @@
 
 const TOKEN_KEY = "pcr-token";
 const PING_MS = 2000;
-const RECONNECT_MAX_MS = 4000;
+const RECONNECT_MAX_MS = 1500;
+const STALE_MS = 5000;
+const WAKE_CHECK_MS = 700;
 const TAP_MS = 220;
 const TAP_SLOP_PX = 9;
 const HOLD_MS = 420;
@@ -38,48 +40,86 @@ const link = (() => {
   const status = $("#status");
   const statusText = $("#status-text");
   let socket = null;
-  let retryMs = 300;
+  let retryMs = 150;
+  let retryTimer = 0;
   let pingTimer = 0;
+  let lastSeen = 0;
 
   function setState(state, text) {
     status.dataset.state = state;
     statusText.textContent = text;
   }
 
+  function drop() {
+    clearInterval(pingTimer);
+    clearTimeout(retryTimer);
+    if (!socket) return;
+    socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+    try { socket.close(); } catch {}
+    socket = null;
+  }
+
   function connect() {
+    drop();
     setState("connecting", "Connecting");
-    socket = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(token || "")}`);
-    socket.onopen = () => {
-      retryMs = 300;
+    const s = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(token || "")}`);
+    socket = s;
+    s.onopen = () => {
+      retryMs = 150;
+      lastSeen = performance.now();
       setState("live", "Live");
       ping();
       pingTimer = setInterval(ping, PING_MS);
     };
-    socket.onmessage = (event) => receive(JSON.parse(event.data));
-    socket.onclose = () => {
-      clearInterval(pingTimer);
+    s.onmessage = (event) => receive(JSON.parse(event.data));
+    s.onclose = () => {
+      drop();
       setState("offline", "Offline");
-      setTimeout(connect, retryMs);
+      retryTimer = setTimeout(connect, retryMs);
       retryMs = Math.min(retryMs * 2, RECONNECT_MAX_MS);
     };
   }
 
+  function isOpen() {
+    return socket !== null && socket.readyState === WebSocket.OPEN;
+  }
+
   function receive(msg) {
+    lastSeen = performance.now();
     if (msg.k === "pong") setState("live", `${Math.max(1, Math.round(performance.now() - msg.id))} ms`);
     if (msg.k === "err") toast(msg.m);
   }
 
   function ping() {
+    if (isOpen() && performance.now() - lastSeen > STALE_MS) {
+      connect();
+      return;
+    }
     send({ k: "ping", id: Math.round(performance.now()) });
   }
 
   function send(msg) {
-    if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+    if (isOpen()) socket.send(JSON.stringify(msg));
+    else if (!socket || socket.readyState !== WebSocket.CONNECTING) wake();
+  }
+
+  function wake() {
+    if (!isOpen()) {
+      retryMs = 150;
+      connect();
+      return;
+    }
+    const asked = performance.now();
+    ping();
+    setTimeout(() => { if (lastSeen < asked) connect(); }, WAKE_CHECK_MS);
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && socket && socket.readyState > WebSocket.OPEN) connect();
+    if (document.visibilityState === "visible") wake();
   });
+  addEventListener("pageshow", wake);
+  addEventListener("focus", wake);
+  addEventListener("online", wake);
 
   connect();
   return { send };
