@@ -20,6 +20,8 @@ KEY_CHORDS: dict[str, tuple[int, ...]] = {
     "left": (105,),
     "right": (106,),
     "super": (125,),
+    "ws-next": (125, 29, 106),
+    "ws-prev": (125, 29, 105),
     "ctrl+c": (29, 46),
     "ctrl+v": (29, 47),
     "ctrl+l": (29, 38),

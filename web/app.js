@@ -9,6 +9,7 @@ const TAP_MS = 220;
 const TAP_SLOP_PX = 9;
 const HOLD_MS = 420;
 const SCROLL_STEP_PX = 22;
+const SWIPE_PX = 60;
 const BASE_GAIN = 1.5;
 const ACCEL_GAIN = 2.6;
 const ACCEL_FROM = 0.12;
@@ -151,7 +152,7 @@ function gain(pxPerMs) {
 const pad = (() => {
   const el = $("#pad");
   const dot = $("#touch-dot");
-  const g = { fingers: 0, start: 0, moved: 0, last: null, lastT: 0, holdTimer: 0, dragging: false };
+  const g = { fingers: 0, start: 0, moved: 0, last: null, lastT: 0, holdTimer: 0, dragging: false, swipeX: 0, swiped: false };
   const out = { dx: 0, dy: 0, fx: 0, fy: 0, sx: 0, sy: 0, frame: 0 };
 
   function flush() {
@@ -181,6 +182,15 @@ const pad = (() => {
     link.send({ k: "s", x: -steps.x, y: steps.y });
   }
 
+  function swipe(dx, dy) {
+    if (g.swiped || Math.abs(dx) < Math.abs(dy)) return;
+    g.swipeX += dx;
+    if (Math.abs(g.swipeX) < SWIPE_PX) return;
+    g.swiped = true;
+    link.send({ k: "key", n: g.swipeX < 0 ? "ws-next" : "ws-prev" });
+    haptic();
+  }
+
   function showDot(touch) {
     const r = el.getBoundingClientRect();
     dot.style.transform = `translate(${touch.clientX - r.left}px, ${touch.clientY - r.top}px) scale(1)`;
@@ -203,7 +213,7 @@ const pad = (() => {
   el.addEventListener("touchstart", (e) => {
     e.preventDefault();
     const now = performance.now();
-    if (g.fingers === 0) { g.start = now; g.moved = 0; }
+    if (g.fingers === 0) { g.start = now; g.moved = 0; g.swipeX = 0; g.swiped = false; }
     g.fingers = Math.max(g.fingers, e.touches.length);
     g.last = centroid(e.touches);
     g.lastT = now;
@@ -222,7 +232,9 @@ const pad = (() => {
     const dist = Math.hypot(dx, dy);
     g.moved += dist;
     if (g.moved > TAP_SLOP_PX) clearTimeout(g.holdTimer);
-    if (g.fingers >= 2) {
+    if (g.fingers >= 3) {
+      if (e.touches.length >= 3) swipe(dx, dy);
+    } else if (g.fingers >= 2) {
       if (e.touches.length >= 2) scroll(dx, dy);
     } else {
       const k = gain(dist / Math.max(now - g.lastT, 1));
@@ -238,7 +250,7 @@ const pad = (() => {
     if (e.touches.length > 0) { g.last = centroid(e.touches); return; }
     clearTimeout(g.holdTimer);
     const quick = performance.now() - g.start < TAP_MS + (g.fingers > 1 ? 80 : 0);
-    const isTap = quick && g.moved < TAP_SLOP_PX * g.fingers && !g.dragging;
+    const isTap = quick && g.fingers < 3 && g.moved < TAP_SLOP_PX * g.fingers && !g.dragging;
     if (isTap) {
       link.send({ k: "c", b: g.fingers > 1 ? "r" : "l" });
       haptic();
