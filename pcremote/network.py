@@ -31,10 +31,21 @@ class Endpoint:
         return f"http://{self.ip}:{self.port}/"
 
 
+def probe_address() -> tuple[str, int]:
+    """The router, from the main routing table, which a VPN's policy routes leave alone."""
+    with open("/proc/net/route") as routes:
+        for line in list(routes)[1:]:
+            fields = line.split()
+            if fields[1] == "00000000" and fields[2] != "00000000":
+                gateway = socket.inet_ntoa(bytes.fromhex(fields[2])[::-1])
+                return (gateway, PROBE_ADDRESS[1])
+    return PROBE_ADDRESS
+
+
 def lan_ip() -> str:
-    """The source address the kernel picks for the default route. Nothing is sent."""
+    """The source address the kernel picks to reach the router. Nothing is sent."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.connect(PROBE_ADDRESS)
+        probe.connect(probe_address())
         ip = probe.getsockname()[0]
     address = ipaddress.ip_address(ip)
     if not address.is_private or address.is_loopback or address.is_link_local:
