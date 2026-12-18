@@ -67,6 +67,20 @@ async def http(method: str, path: str, body: bytes = b"") -> tuple[int, dict[str
     return int(lines[0].split(" ")[1]), fields, payload
 
 
+async def recover() -> None:
+    """Undo what a stopped or crashed server left behind: a silent default output and a running publisher."""
+    stale = await asyncio.create_subprocess_exec("pkill", "-f", f"^ffmpeg .* {RTSP_URL}$", stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL)
+    await stale.wait()
+    sinks = table(await pactl("list", "short", "sinks"))
+    if not any(fields[1] == SINK for fields in sinks):
+        return
+    real = next((fields[1] for fields in sinks if fields[1] != SINK), None)
+    if real is not None:
+        await pactl("set-default-sink", real)
+        await move_streams(real)
+    await PhoneAudio()._unload_sink()
+
+
 class PhoneAudio:
     """One per connection. While on, the PC's output goes to the phone instead of the speakers."""
 

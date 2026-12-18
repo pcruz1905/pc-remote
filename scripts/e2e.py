@@ -248,12 +248,24 @@ def test_phone_sound(ws: Ws) -> None:
     check("the publisher is running", publisher_running())
     ws.send({"k": "audio", "on": False})
     check("audio off is acknowledged", ws.recv() == {"k": "audio", "on": False})
-    check("audio off restores the previous output", default_sink() == before)
+    after = default_sink()
+    check(f"audio off restores the previous output ({before} -> {after})", after == before)
     check("the phone sink is removed", "pcr_phone" not in sink_names())
     check("the publisher is stopped", not publisher_running())
     ws.send({"k": "audio", "on": True, "offer": "x" * 13000})
     ws.send({"k": "ping", "id": 9})
     check("an oversized offer is ignored", ws.recv() == {"k": "pong", "id": 9})
+
+
+def test_restart_cleans_up(ws: Ws) -> None:
+    before = default_sink()
+    ws.send({"k": "audio", "on": True, "offer": (ROOT / "scripts" / "offer.sdp").read_text()})
+    ws.recv()
+    subprocess.run(["systemctl", "--user", "restart", "pc-remote"], check=True)
+    time.sleep(3)
+    check("a restart while streaming restores the output", default_sink() == before)
+    check("a restart while streaming removes the phone sink", "pcr_phone" not in sink_names())
+    check("a restart while streaming stops the publisher", not publisher_running())
 
 
 def publisher_running() -> bool:
@@ -267,6 +279,7 @@ def main() -> None:
     if "--sound" in sys.argv:
         ws = Ws(f"?t={TOKEN}")
         test_phone_sound(ws)
+        test_restart_cleans_up(Ws(f"?t={TOKEN}"))
         ws.close()
         failed = [name for name, ok in results if not ok]
         print(f"\n{len(results) - len(failed)}/{len(results)} passed")
