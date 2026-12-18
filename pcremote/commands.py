@@ -9,6 +9,7 @@ from .uinput import BTN_LEFT, BTN_RIGHT
 MAX_MOVE = 400
 MAX_SCROLL = 20
 MAX_TEXT = 2000
+MAX_SDP = 12000
 
 KEY_CHORDS: dict[str, tuple[int, ...]] = {
     "enter": (28,),
@@ -89,7 +90,7 @@ class Ping:
 
 @dataclass(frozen=True)
 class PhoneSound:
-    on: bool
+    offer: str | None
 
 
 Command = Move | Scroll | Click | Hold | Key | Type | Launch | Ping
@@ -141,8 +142,10 @@ def parse(raw: str) -> Message | None:
             return _parse_type(msg)
         case "app" if msg.get("n") in APPS:
             return Launch(msg["n"])
-        case "audio" if isinstance(msg.get("on"), bool):
-            return PhoneSound(msg["on"])
+        case "audio" if msg.get("on") is False:
+            return PhoneSound(None)
+        case "audio" if msg.get("on") is True and isinstance(msg.get("offer"), str) and len(msg["offer"]) <= MAX_SDP:
+            return PhoneSound(msg["offer"])
         case "ping":
             ping_id = _int(msg.get("id"), 2**31)
             return None if ping_id is None else Ping(ping_id)

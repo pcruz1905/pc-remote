@@ -83,8 +83,7 @@ class Ws:
         self.sock.sendall(header + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(data)))
 
     def recv(self) -> dict:
-        first, second = self.sock.recv(2)
-        return json.loads(self.sock.recv(second & 0x7F))
+        return json.loads(self.recv_frame()[1])
 
     def recv_exact(self, size: int) -> bytes:
         data = b""
@@ -238,30 +237,29 @@ def sink_names() -> str:
 
 def test_phone_sound(ws: Ws) -> None:
     before = default_sink()
-    ws.send({"k": "audio", "on": True})
-    opcode, payload = ws.recv_frame()
-    check("audio on is acknowledged", opcode == 1 and json.loads(payload) == {"k": "audio", "on": True})
+    offer = (ROOT / "scripts" / "offer.sdp").read_text()
+    ws.send({"k": "audio", "on": True, "offer": offer})
+    reply = ws.recv()
+    answer = reply.get("answer", "")
+    check("audio on answers with a WebRTC answer", reply.get("k") == "audio" and answer.startswith("v=0"))
+    check("the answer carries Opus", "opus/48000/2" in answer.lower())
+    check("the answer carries a candidate the phone can reach", "a=candidate" in answer)
     check("PC output moved to the phone sink", default_sink() == "pcr_phone")
-    tone = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-re", "-f", "lavfi", "-i",
-                             "sine=frequency=440:duration=1.5", "-f", "pulse", "pcr_phone"])
-    frames: list[bytes] = []
-    started = time.monotonic()
-    while time.monotonic() - started < 2.0:
-        opcode, payload = ws.recv_frame()
-        if opcode == 2:
-            frames.append(payload)
-    tone.wait()
-    check(f"frames are 10 ms of 48 kHz stereo ({len(frames)} received)", len(frames) > 100 and all(len(f) == 1920 for f in frames))
-    samples = struct.unpack(f"<{len(frames[0]) // 2}h", frames[0])
-    peak = max(max(abs(s) for s in struct.unpack(f"<{len(f) // 2}h", f)) for f in frames)
-    check(f"the tone is audible in the stream (peak {peak})", peak > 3000 and len(samples) == 960)
+    check("the publisher is running", publisher_running())
     ws.send({"k": "audio", "on": False})
-    while True:
-        opcode, payload = ws.recv_frame()
-        if opcode == 1 and json.loads(payload).get("k") == "audio":
-            break
+    check("audio off is acknowledged", ws.recv() == {"k": "audio", "on": False})
     check("audio off restores the previous output", default_sink() == before)
     check("the phone sink is removed", "pcr_phone" not in sink_names())
+    check("the publisher is stopped", not publisher_running())
+    ws.send({"k": "audio", "on": True, "offer": "x" * 13000})
+    ws.send({"k": "ping", "id": 9})
+    check("an oversized offer is ignored", ws.recv() == {"k": "pong", "id": 9})
+
+
+def publisher_running() -> bool:
+    time.sleep(0.5)
+    out = subprocess.run(["pgrep", "-af", "rtsp://127.0.0.1:8554/pc"], capture_output=True, text=True).stdout
+    return any("ffmpeg" in line.split(" ", 1)[1].split(" ")[0] for line in out.splitlines())
 
 
 def main() -> None:

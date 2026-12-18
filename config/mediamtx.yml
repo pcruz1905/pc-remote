@@ -1,0 +1,26 @@
+# MediaMTX as the phone-sound relay: ffmpeg publishes on localhost, the phone listens over WebRTC.
+# Only pc-remote talks to the HTTP side, so it listens on localhost. The phone connects to UDP 8189.
+logLevel: warn
+
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtspEncryption: "no"
+
+webrtc: yes
+webrtcAddress: 127.0.0.1:8889
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: ""
+
+rtmp: no
+hls: no
+srt: no
+api: no
+metrics: no
+pprof: no
+playback: no
+moq: no
+
+paths:
+  pc:
+    source: publisher

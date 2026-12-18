@@ -1,20 +1,27 @@
-"""Sends what the PC plays to the phone. A null sink catches it and parec reads it in 10 ms pieces."""
+"""Sends what the PC plays to the phone over WebRTC.
+
+A null sink catches the PC's output, ffmpeg turns it into 10 ms Opus frames and hands them to MediaMTX,
+and MediaMTX serves them to the phone. The phone's offer and MediaMTX's answer travel over the WebSocket.
+"""
 
 import asyncio
 import logging
 from asyncio.subprocess import DEVNULL, PIPE
 
-from . import ws
-
 log = logging.getLogger(__name__)
 
 SINK = "pcr_phone"
-RATE = 48000
-CHANNELS = 2
-FRAME_MS = 10
-FRAME_BYTES = RATE * CHANNELS * 2 * FRAME_MS // 1000
-MAX_BACKLOG_BYTES = FRAME_BYTES * 8
+WHEP_HOST, WHEP_PORT, STREAM = "127.0.0.1", 8889, "pc"
+RTSP_URL = f"rtsp://127.0.0.1:8554/{STREAM}"
 PACTL_TIMEOUT_S = 5
+PUBLISH_WAIT_S = 4
+FRAME_MS = 10
+FRAME_BYTES = 48000 * 2 * 2 * FRAME_MS // 1000
+
+FFMPEG = ("ffmpeg", "-nostdin", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay",
+          "-f", "pulse", "-fragment_size", str(FRAME_BYTES), "-i", f"{SINK}.monitor", "-ac", "2",
+          "-c:a", "libopus", "-application", "lowdelay", "-frame_duration", str(FRAME_MS), "-b:a", "128k",
+          "-f", "rtsp", "-rtsp_transport", "tcp", RTSP_URL)
 
 
 class AudioError(Exception):
@@ -43,55 +50,70 @@ async def move_streams(sink: str, only_from: str | None = None) -> None:
             await pactl("move-sink-input", fields[0], sink)
 
 
+async def http(method: str, path: str, body: bytes = b"") -> tuple[int, dict[str, str], bytes]:
+    """One request to MediaMTX on this machine."""
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(WHEP_HOST, WHEP_PORT), PACTL_TIMEOUT_S)
+        head = (f"{method} {path} HTTP/1.0\r\nHost: {WHEP_HOST}:{WHEP_PORT}\r\nContent-Type: application/sdp\r\n"
+                f"Content-Length: {len(body)}\r\n\r\n")
+        writer.write(head.encode() + body)
+        raw = await asyncio.wait_for(reader.read(), PACTL_TIMEOUT_S)
+        writer.close()
+    except (OSError, TimeoutError) as error:
+        raise AudioError(f"media server: {error!r}") from error
+    header, _, payload = raw.partition(b"\r\n\r\n")
+    lines = header.decode("latin-1").split("\r\n")
+    fields = {name.strip().lower(): value.strip() for name, _, value in (line.partition(":") for line in lines[1:])}
+    return int(lines[0].split(" ")[1]), fields, payload
+
+
 class PhoneAudio:
     """One per connection. While on, the PC's output goes to the phone instead of the speakers."""
 
-    def __init__(self, writer: asyncio.StreamWriter) -> None:
-        self._writer = writer
+    def __init__(self) -> None:
         self._previous: str | None = None
-        self._capture: asyncio.subprocess.Process | None = None
-        self._pump: asyncio.Task | None = None
+        self._publisher: asyncio.subprocess.Process | None = None
+        self._session: str | None = None
 
-    async def start(self) -> None:
-        if self._capture is not None:
-            return
+    async def start(self, offer: str) -> str:
+        """Route the PC's sound to the phone and return the answer to the phone's offer."""
+        await self.stop()
+        await self._catch_output()
+        try:
+            self._publisher = await asyncio.create_subprocess_exec(*FFMPEG, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL)
+            return await self._answer(offer)
+        except (OSError, AudioError) as error:
+            await self.stop()
+            raise AudioError(f"could not start the stream: {error!r}") from error
+
+    async def _catch_output(self) -> None:
         sinks = await pactl("list", "short", "sinks")
         if SINK not in sinks:
             await pactl("load-module", "module-null-sink", f"sink_name={SINK}", "sink_properties=device.description=Phone")
         default = (await pactl("get-default-sink")).strip()
-        self._previous = default if default != SINK else self._other_sink(sinks)
+        self._previous = default if default != SINK else next((f[1] for f in table(sinks) if f[1] != SINK), None)
         await pactl("set-default-sink", SINK)
         await move_streams(SINK)
-        try:
-            self._capture = await asyncio.create_subprocess_exec(
-                "parec", f"--device={SINK}.monitor", "--format=s16le", f"--rate={RATE}", f"--channels={CHANNELS}",
-                f"--latency-msec={FRAME_MS}", "--raw", stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL)
-        except OSError as error:
-            await self.stop()
-            raise AudioError(f"parec: {error!r}") from error
-        self._pump = asyncio.create_task(self._send_frames(self._capture))
 
-    @staticmethod
-    def _other_sink(listing: str) -> str | None:
-        return next((fields[1] for fields in table(listing) if fields[1] != SINK), None)
-
-    async def _send_frames(self, capture: asyncio.subprocess.Process) -> None:
-        transport = self._writer.transport
-        try:
-            while True:
-                frame = await capture.stdout.readexactly(FRAME_BYTES)
-                if transport.get_write_buffer_size() <= MAX_BACKLOG_BYTES:
-                    self._writer.write(ws.encode(ws.OP_BINARY, frame))
-        except (asyncio.IncompleteReadError, ConnectionError):
-            log.info("phone sound capture ended")
+    async def _answer(self, offer: str) -> str:
+        """The stream only exists once ffmpeg is publishing, so ask until MediaMTX knows it."""
+        for _ in range(PUBLISH_WAIT_S * 10):
+            status, fields, payload = await http("POST", f"/{STREAM}/whep", offer.encode())
+            if status == 201:
+                self._session = fields.get("location")
+                return payload.decode()
+            if status != 404:
+                raise AudioError(f"media server answered {status}")
+            await asyncio.sleep(0.1)
+        raise AudioError("the stream did not appear in time")
 
     async def stop(self) -> None:
-        pump, capture, self._pump, self._capture = self._pump, self._capture, None, None
-        if pump is not None:
-            pump.cancel()
-        if capture is not None and capture.returncode is None:
-            capture.kill()
-            await capture.wait()
+        publisher, session, self._publisher, self._session = self._publisher, self._session, None, None
+        if session is not None:
+            await self._end_session(session)
+        if publisher is not None and publisher.returncode is None:
+            publisher.kill()
+            await publisher.wait()
         if self._previous is None:
             return
         try:
@@ -101,6 +123,13 @@ class PhoneAudio:
         except AudioError as error:
             log.warning("could not restore the PC sound: %s", error)
         self._previous = None
+
+    @staticmethod
+    async def _end_session(session: str) -> None:
+        try:
+            await http("DELETE", session)
+        except AudioError as error:
+            log.info("the phone's session was already gone: %s", error)
 
     async def _sink_index(self) -> str:
         for fields in table(await pactl("list", "short", "sinks")):
