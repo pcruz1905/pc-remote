@@ -274,8 +274,18 @@ def publisher_running() -> bool:
     return any("ffmpeg" in line.split(" ", 1)[1].split(" ")[0] for line in out.splitlines())
 
 
+def test_super_keys() -> None:
+    from pcremote.commands import Key, parse
+    check("Super+t is the keys Super and T", parse('{"k":"super","n":"t"}') == Key((125, 20)))
+    check("Super+Enter is the keys Super and Enter", parse('{"k":"super","n":"enter"}') == Key((125, 28)))
+    check("Super+Right is the keys Super and Right", parse('{"k":"super","n":"right"}') == Key((125, 106)))
+    check("Super with an unknown key is ignored", parse('{"k":"super","n":"F4"}') is None)
+    check("the removed Ctrl shortcuts are ignored", parse('{"k":"key","n":"ctrl+c"}') is None)
+
+
 def main() -> None:
     SCRATCH.mkdir(parents=True, exist_ok=True)
+    test_super_keys()
     if "--sound" in sys.argv:
         ws = Ws(f"?t={TOKEN}")
         test_phone_sound(ws)

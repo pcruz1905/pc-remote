@@ -279,6 +279,36 @@ const pad = (() => {
   return { endHold };
 })();
 
+/* Super: tap it, then press the next key. It stays pressed until that key, on the PC and not in the text box. */
+
+const superKey = (() => {
+  const PARTNERS = ["esc", "tab", "backspace", "enter", "left", "up", "down", "right"];
+  const button = $("#super");
+  const input = $("#type-input");
+  const placeholder = input.placeholder;
+  let on = false;
+
+  function set(next) {
+    on = next;
+    button.setAttribute("aria-pressed", String(on));
+    input.placeholder = on ? "Super + a key" : placeholder;
+  }
+
+  button.addEventListener("click", () => {
+    set(!on);
+    if (on) input.focus();
+  });
+
+  return {
+    isOn: () => on,
+    takes: (name) => on && PARTNERS.includes(name),
+    press(name) {
+      link.send({ k: "super", n: name });
+      set(false);
+    },
+  };
+})();
+
 /* Keyboard */
 
 (() => {
@@ -303,15 +333,27 @@ const pad = (() => {
     sent = [];
   }
 
-  input.addEventListener("input", () => { if (isLive()) typeDiff(); });
+  function superFromText() {
+    const [first] = Array.from(input.value);
+    reset();
+    if (first) superKey.press(first === " " ? "space" : first.toLowerCase());
+  }
+
+  input.addEventListener("input", () => {
+    if (superKey.isOn()) superFromText();
+    else if (isLive()) typeDiff();
+  });
 
   input.addEventListener("keydown", (e) => {
-    if (isLive() && e.key === "Backspace" && input.value === "") link.send({ k: "key", n: "backspace" });
+    if (e.key !== "Backspace" || input.value !== "") return;
+    if (superKey.isOn()) superKey.press("backspace");
+    else if (isLive()) link.send({ k: "key", n: "backspace" });
   });
 
   $("#type-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    if (isLive()) link.send({ k: "key", n: "enter" });
+    if (superKey.isOn()) superKey.press("enter");
+    else if (isLive()) link.send({ k: "key", n: "enter" });
     else if (input.value) link.send({ k: "type", bs: 0, s: input.value });
     reset();
   });
@@ -329,6 +371,7 @@ const pad = (() => {
    the buffering and fills small gaps, which it does far better than anything written on top of Web Audio. */
 const phoneSound = (() => {
   const GATHER_MS = 1500;
+  const BUFFER_TARGET_MS = 100;
   const REPORT_MS = 500;
   const button = $("#phone-sound");
   const state = $("#phone-sound-state");
@@ -368,6 +411,8 @@ const phoneSound = (() => {
     const connection = new RTCPeerConnection({ iceServers: [] });
     call = connection;
     connection.addTransceiver("audio", { direction: "recvonly" });
+    const [receiver] = connection.getReceivers();
+    if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = BUFFER_TARGET_MS;
     connection.ontrack = (event) => {
       output.srcObject = event.streams[0];
       output.play();
@@ -429,7 +474,8 @@ const phoneSound = (() => {
 document.addEventListener("click", (e) => {
   const key = e.target.closest("[data-key]");
   const app = e.target.closest("[data-app]");
-  if (key) link.send({ k: "key", n: key.dataset.key });
+  if (key && superKey.takes(key.dataset.key)) superKey.press(key.dataset.key);
+  else if (key) link.send({ k: "key", n: key.dataset.key });
   if (app) {
     link.send({ k: "app", n: app.dataset.app });
     toast(app.dataset.app === "spotify" ? "Spotify" : `Opening ${app.querySelector(".app-name").textContent}`);
@@ -450,6 +496,7 @@ document.querySelectorAll("button").forEach((button) => {
   input.tabIndex = -1;
   input.setAttribute("switch", "");
   input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("focus", (e) => { if (e.relatedTarget instanceof HTMLElement) e.relatedTarget.focus(); });
   label.append(input);
   label.addEventListener("click", () => { if (navigator.vibrate) navigator.vibrate(8); });
   button.append(label);
