@@ -87,7 +87,13 @@ class Ping:
     id: int
 
 
+@dataclass(frozen=True)
+class PhoneSound:
+    on: bool
+
+
 Command = Move | Scroll | Click | Hold | Key | Type | Launch | Ping
+Message = Command | PhoneSound
 
 
 def _int(value: object, bound: int) -> int | None:
@@ -110,7 +116,7 @@ def _parse_type(msg: dict) -> Type | None:
     return Type(backspaces, text)
 
 
-def parse(raw: str) -> Command | None:
+def parse(raw: str) -> Message | None:
     """Return the command a message encodes, or None when it is not one we accept."""
     try:
         msg = json.loads(raw)
@@ -135,6 +141,8 @@ def parse(raw: str) -> Command | None:
             return _parse_type(msg)
         case "app" if msg.get("n") in APPS:
             return Launch(msg["n"])
+        case "audio" if isinstance(msg.get("on"), bool):
+            return PhoneSound(msg["on"])
         case "ping":
             ping_id = _int(msg.get("id"), 2**31)
             return None if ping_id is None else Ping(ping_id)

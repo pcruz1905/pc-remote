@@ -47,6 +47,7 @@ const link = (() => {
   let retryTimer = 0;
   let pingTimer = 0;
   let lastSeen = 0;
+  const hooks = { onOpen() {}, onFrame() {} };
 
   function setState(state, text) {
     status.dataset.state = state;
@@ -66,6 +67,7 @@ const link = (() => {
     drop();
     setState("connecting", "Connecting");
     const s = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(token || "")}`);
+    s.binaryType = "arraybuffer";
     socket = s;
     s.onopen = () => {
       retryMs = 150;
@@ -73,8 +75,15 @@ const link = (() => {
       setState("live", "Live");
       ping();
       pingTimer = setInterval(ping, PING_MS);
+      hooks.onOpen();
     };
-    s.onmessage = (event) => receive(JSON.parse(event.data));
+    s.onmessage = (event) => {
+      if (typeof event.data === "string") receive(JSON.parse(event.data));
+      else {
+        lastSeen = performance.now();
+        hooks.onFrame(event.data);
+      }
+    };
     s.onclose = () => {
       drop();
       setState("offline", "Offline");
@@ -125,7 +134,7 @@ const link = (() => {
   addEventListener("online", wake);
 
   connect();
-  return { send };
+  return { send, hooks, token };
 })();
 
 let toastTimer = 0;
@@ -320,6 +329,110 @@ const pad = (() => {
   });
 })();
 
+/* Sound on the phone */
+
+/* Each 10 ms piece of the PC's sound is scheduled for the exact moment it should play. It starts START_S
+   ahead, adds GROW_S of cushion after every dropout, and drops pieces if it ever runs SLACK_S ahead. */
+const phoneSound = (() => {
+  const SOURCE_RATE = 48000;
+  const START_S = 0.04;
+  const GROW_S = 0.01;
+  const CEILING_S = 0.12;
+  const SLACK_S = 0.06;
+  const button = $("#phone-sound");
+  const state = $("#phone-sound-state");
+  const output = $("#phone-audio");
+  let context = null;
+  let destination = null;
+  let nextAt = 0;
+  let lead = START_S;
+  let wanted = false;
+  let meter = 0;
+
+  function show(text) {
+    button.setAttribute("aria-pressed", String(wanted));
+    state.textContent = text;
+  }
+
+  function audioContext() {
+    try {
+      return new AudioContext({ latencyHint: "interactive", sampleRate: SOURCE_RATE });
+    } catch (error) {
+      if (error instanceof DOMException) return new AudioContext({ latencyHint: "interactive" });
+      throw error;
+    }
+  }
+
+  function play(data) {
+    const pcm = new Int16Array(data);
+    const frames = pcm.length >> 1;
+    const now = context.currentTime;
+    if (nextAt === 0) {
+      nextAt = now + lead;
+    } else if (nextAt < now) {
+      lead = Math.min(lead + GROW_S, CEILING_S);
+      nextAt = now + lead;
+    } else if (nextAt - now > lead + SLACK_S) {
+      return;
+    }
+    const buffer = context.createBuffer(2, frames, SOURCE_RATE);
+    const left = buffer.getChannelData(0);
+    const right = buffer.getChannelData(1);
+    for (let i = 0; i < frames; i++) {
+      left[i] = pcm[2 * i] / 32768;
+      right[i] = pcm[2 * i + 1] / 32768;
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(destination);
+    source.start(nextAt);
+    nextAt += frames / SOURCE_RATE;
+  }
+
+  async function start() {
+    context = audioContext();
+    destination = context.createMediaStreamDestination();
+    output.srcObject = destination.stream;
+    await output.play();
+    nextAt = 0;
+    lead = START_S;
+    wanted = true;
+    link.hooks.onFrame = play;
+    meter = setInterval(() => show(`${Math.max(0, Math.round((nextAt - context.currentTime) * 1000))} ms`), 300);
+    show("starting");
+    link.send({ k: "audio", on: true });
+  }
+
+  function stop() {
+    wanted = false;
+    clearInterval(meter);
+    link.hooks.onFrame = () => {};
+    link.send({ k: "audio", on: false });
+    output.srcObject = null;
+    if (context) context.close();
+    context = null;
+    show("off");
+  }
+
+  button.addEventListener("click", async () => {
+    if (wanted) return stop();
+    try {
+      await start();
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+      stop();
+      toast("Sound is not available here");
+    }
+  });
+
+  link.hooks.onOpen = () => {
+    if (!wanted) return;
+    context.resume();
+    nextAt = 0;
+    link.send({ k: "audio", on: true });
+  };
+})();
+
 /* Buttons, tabs */
 
 document.addEventListener("click", (e) => {
@@ -334,7 +447,7 @@ document.addEventListener("click", (e) => {
 
 /* iOS 26.5 only plays a haptic when the finger itself lands on a switch, so every button carries an invisible one. */
 document.querySelectorAll("button").forEach((button) => {
-  if (button.type === "submit") {
+  if (button.type === "submit" && button.form) {
     button.type = "button";
     button.addEventListener("click", () => button.form.requestSubmit());
   }
