@@ -227,53 +227,6 @@ def test_rejects(ws: Ws) -> None:
     check("unknown actions are ignored and the session survives", ws.recv() == {"k": "pong", "id": 7})
 
 
-def default_sink() -> str:
-    return subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True).stdout.strip()
-
-
-def sink_names() -> str:
-    return subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True).stdout
-
-
-def test_phone_sound(ws: Ws) -> None:
-    before = default_sink()
-    offer = (ROOT / "scripts" / "offer.sdp").read_text()
-    ws.send({"k": "audio", "on": True, "offer": offer})
-    reply = ws.recv()
-    answer = reply.get("answer", "")
-    check("audio on answers with a WebRTC answer", reply.get("k") == "audio" and answer.startswith("v=0"))
-    check("the answer carries Opus", "opus/48000/2" in answer.lower())
-    check("the answer carries a candidate the phone can reach", "a=candidate" in answer)
-    check("PC output moved to the phone sink", default_sink() == "pcr_phone")
-    check("the publisher is running", publisher_running())
-    ws.send({"k": "audio", "on": False})
-    check("audio off is acknowledged", ws.recv() == {"k": "audio", "on": False})
-    after = default_sink()
-    check(f"audio off restores the previous output ({before} -> {after})", after == before)
-    check("the phone sink is removed", "pcr_phone" not in sink_names())
-    check("the publisher is stopped", not publisher_running())
-    ws.send({"k": "audio", "on": True, "offer": "x" * 13000})
-    ws.send({"k": "ping", "id": 9})
-    check("an oversized offer is ignored", ws.recv() == {"k": "pong", "id": 9})
-
-
-def test_restart_cleans_up(ws: Ws) -> None:
-    before = default_sink()
-    ws.send({"k": "audio", "on": True, "offer": (ROOT / "scripts" / "offer.sdp").read_text()})
-    ws.recv()
-    subprocess.run(["systemctl", "--user", "restart", "pc-remote"], check=True)
-    time.sleep(3)
-    check("a restart while streaming restores the output", default_sink() == before)
-    check("a restart while streaming removes the phone sink", "pcr_phone" not in sink_names())
-    check("a restart while streaming stops the publisher", not publisher_running())
-
-
-def publisher_running() -> bool:
-    time.sleep(0.5)
-    out = subprocess.run(["pgrep", "-af", "rtsp://127.0.0.1:8554/pc"], capture_output=True, text=True).stdout
-    return any("ffmpeg" in line.split(" ", 1)[1].split(" ")[0] for line in out.splitlines())
-
-
 def test_super_keys() -> None:
     from pcremote.commands import Key, parse
     check("Super+t is the keys Super and T", parse('{"k":"super","n":"t"}') == Key((125, 20)))
@@ -286,14 +239,6 @@ def test_super_keys() -> None:
 def main() -> None:
     SCRATCH.mkdir(parents=True, exist_ok=True)
     test_super_keys()
-    if "--sound" in sys.argv:
-        ws = Ws(f"?t={TOKEN}")
-        test_phone_sound(ws)
-        test_restart_cleans_up(Ws(f"?t={TOKEN}"))
-        ws.close()
-        failed = [name for name, ok in results if not ok]
-        print(f"\n{len(results) - len(failed)}/{len(results)} passed")
-        sys.exit(1 if failed else 0)
     test_auth()
     ws = Ws(f"?t={TOKEN}")
     check("WebSocket with token and own Origin is 101", ws.status == 101)

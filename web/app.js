@@ -47,7 +47,6 @@ const link = (() => {
   let retryTimer = 0;
   let pingTimer = 0;
   let lastSeen = 0;
-  const hooks = { onOpen() {}, onAnswer() {} };
 
   function setState(state, text) {
     status.dataset.state = state;
@@ -74,7 +73,6 @@ const link = (() => {
       setState("live", "Live");
       ping();
       pingTimer = setInterval(ping, PING_MS);
-      hooks.onOpen();
     };
     s.onmessage = (event) => receive(JSON.parse(event.data));
     s.onclose = () => {
@@ -93,7 +91,6 @@ const link = (() => {
     lastSeen = performance.now();
     if (msg.k === "pong") setState("live", `${Math.max(1, Math.round(performance.now() - msg.id))} ms`);
     if (msg.k === "err") toast(msg.m);
-    if (msg.k === "audio" && msg.answer) hooks.onAnswer(msg.answer);
   }
 
   function ping() {
@@ -128,7 +125,7 @@ const link = (() => {
   addEventListener("online", wake);
 
   connect();
-  return { send, hooks, token };
+  return { send };
 })();
 
 let toastTimer = 0;
@@ -363,110 +360,6 @@ const superKey = (() => {
     reset();
     toast(isLive() ? "Types as you go" : "Types on send");
   });
-})();
-
-/* Sound on the phone */
-
-/* The PC sends its sound as a WebRTC call that only the phone listens to. The browser's own audio engine does
-   the buffering and fills small gaps, which it does far better than anything written on top of Web Audio. */
-const phoneSound = (() => {
-  const GATHER_MS = 1500;
-  const BUFFER_TARGET_MS = 100;
-  const REPORT_MS = 500;
-  const button = $("#phone-sound");
-  const state = $("#phone-sound-state");
-  const output = $("#phone-audio");
-  let call = null;
-  let wanted = false;
-  let meter = 0;
-  let last = { delay: 0, count: 0 };
-
-  function show(text) {
-    button.setAttribute("aria-pressed", String(wanted));
-    state.textContent = text;
-  }
-
-  function gathered(connection) {
-    return new Promise((resolve) => {
-      const done = () => connection.iceGatheringState === "complete" && resolve();
-      connection.addEventListener("icegatheringstatechange", done);
-      setTimeout(resolve, GATHER_MS);
-      done();
-    });
-  }
-
-  async function bufferMs(connection) {
-    for (const report of (await connection.getStats()).values()) {
-      if (report.type !== "inbound-rtp" || report.kind !== "audio") continue;
-      const ms = report.jitterBufferEmittedCount > last.count
-        ? ((report.jitterBufferDelay - last.delay) / (report.jitterBufferEmittedCount - last.count)) * 1000
-        : null;
-      last = { delay: report.jitterBufferDelay, count: report.jitterBufferEmittedCount };
-      return ms;
-    }
-    return null;
-  }
-
-  async function connect() {
-    const connection = new RTCPeerConnection({ iceServers: [] });
-    call = connection;
-    connection.addTransceiver("audio", { direction: "recvonly" });
-    const [receiver] = connection.getReceivers();
-    if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = BUFFER_TARGET_MS;
-    connection.ontrack = (event) => {
-      output.srcObject = event.streams[0];
-      output.play();
-    };
-    await connection.setLocalDescription(await connection.createOffer());
-    await gathered(connection);
-    link.send({ k: "audio", on: true, offer: connection.localDescription.sdp });
-  }
-
-  async function start() {
-    wanted = true;
-    last = { delay: 0, count: 0 };
-    show("connecting");
-    meter = setInterval(async () => {
-      const ms = call ? await bufferMs(call) : null;
-      if (ms !== null) show(`${Math.round(ms)} ms`);
-    }, REPORT_MS);
-    await connect();
-  }
-
-  function hangUp() {
-    if (call) call.close();
-    call = null;
-    output.srcObject = null;
-  }
-
-  function stop() {
-    wanted = false;
-    clearInterval(meter);
-    link.send({ k: "audio", on: false });
-    hangUp();
-    show("off");
-  }
-
-  button.addEventListener("click", async () => {
-    if (wanted) return stop();
-    try {
-      await start();
-    } catch (error) {
-      if (!(error instanceof DOMException)) throw error;
-      stop();
-      toast("Sound is not available here");
-    }
-  });
-
-  link.hooks.onAnswer = (sdp) => {
-    if (call) call.setRemoteDescription({ type: "answer", sdp });
-  };
-
-  link.hooks.onOpen = () => {
-    if (!wanted) return;
-    hangUp();
-    connect();
-  };
 })();
 
 /* Buttons, tabs */
