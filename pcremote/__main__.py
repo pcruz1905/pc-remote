@@ -4,11 +4,10 @@ import asyncio
 import logging
 import os
 import shutil
-import signal
 import subprocess
 import sys
 
-from . import audio, auth
+from . import auth
 from .executor import Executor
 from .network import Endpoint, NoLanAddress, endpoint, lan_ip
 from .server import App
@@ -43,29 +42,19 @@ async def watch_address(current: Endpoint, stop: asyncio.Event) -> None:
             stop.set()
 
 
-async def recover_sound() -> None:
-    try:
-        await audio.recover()
-    except audio.AudioError as error:
-        log.warning("could not restore the PC sound: %s", error)
-
-
 async def serve() -> int:
     current = endpoint()
     token, created = auth.load_or_create_token()
     if created:
         log.info("created a new pairing token; run `python3 -m pcremote pair` in the repo to show the link")
-    await recover_sound()
     app = App(current, token, Executor(Uinput(YDOTOOL_SOCKET)))
     server = await asyncio.start_server(app.handle, current.ip, current.port, limit=8192)
     log.info("listening on %s", current.url)
     stop = asyncio.Event()
-    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
-    watcher = asyncio.create_task(watch_address(current, stop))
-    await stop.wait()
-    watcher.cancel()
-    server.close()
-    await recover_sound()
+    async with server:
+        watcher = asyncio.create_task(watch_address(current, stop))
+        await stop.wait()
+        watcher.cancel()
     return 1
 
 

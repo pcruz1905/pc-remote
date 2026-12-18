@@ -20,17 +20,12 @@ library server, with no dependencies to install.
 - **Apps.** Open Firefox, open kitty, and run a Spotify show/hide script.
 - **Media.** Play/pause, next, previous, volume up and down, mute. These are sent
   as real media keys, so your compositor binds handle them (and show their OSD).
-- **PC sound on the phone.** One button in Media sends what the PC plays to the phone as a WebRTC
-  call (10 ms Opus), so headphones paired to the phone work anywhere in the house. The PC speakers go
-  quiet while it is on. The phone's own audio engine does the buffering, so it stays steady on Wi-Fi.
-  It needs `ffmpeg`, `pactl` and [MediaMTX](https://github.com/bluenviron/mediamtx).
 
 ## Requirements
 
 - Hyprland 0.57+ with the Lua config (`hyprctl dispatch 'hl.dsp.exec_cmd(...)'`)
 - `ydotool` 1.0.x, `wtype`, Python 3.11+, systemd
 - optional: `qrencode` for a QR code, `ufw` for the firewall rule
-- for the phone sound: `ffmpeg`, `pactl` and `mediamtx` (the AUR package builds it from the upstream tag)
 
 ## How it works
 
