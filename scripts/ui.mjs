@@ -64,5 +64,13 @@ out = take();
 check("a media key is not taken by the Super latch", JSON.stringify(out) === JSON.stringify([{ k: "key", n: "play" }]));
 check("and Super stays latched", (await pressed()) === "true");
 
+await page.click('[data-tab="media"]');
+await page.click(".sync-music");
+check("Sync music sends the sync app message", JSON.stringify(take().filter((m) => m.k === "app")) === JSON.stringify([{ k: "app", n: "sync" }]));
+check("and says so", (await page.textContent("#toast")) === "Syncing music");
+await page.click('[data-tab="apps"]');
+await page.click('[data-app="spotify"]');
+check("the Spotify tile still toasts Spotify", (await page.textContent("#toast")) === "Spotify");
+
 await browser.close();
 process.exit(results.every(Boolean) ? 0 : 1);

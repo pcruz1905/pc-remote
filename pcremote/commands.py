@@ -41,8 +41,8 @@ SUPER_PARTNERS: dict[str, int] = LETTER_CODES | DIGIT_CODES | PUNCTUATION_CODES 
 
 BUTTONS = {"l": BTN_LEFT, "r": BTN_RIGHT}
 
-AppName = Literal["firefox", "kitty", "spotify"]
-APPS: tuple[AppName, ...] = ("firefox", "kitty", "spotify")
+AppName = Literal["firefox", "kitty", "spotify", "sync"]
+APPS: tuple[AppName, ...] = ("firefox", "kitty", "spotify", "sync")
 
 
 @dataclass(frozen=True)
