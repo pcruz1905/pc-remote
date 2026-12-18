@@ -15,7 +15,8 @@ library server, with no dependencies to install.
   press holds the button down to drag.
 - **Keyboard.** In Live mode, text is typed into the focused window as you type,
   including autocorrect edits. Turn Live off to type only on send. Keys: Esc, Tab,
-  Super, Backspace, Enter, the arrows, and Ctrl+C, V, L, T and W.
+  Backspace, Enter and the arrows. Super stays pressed after you tap it, opens the phone's keyboard
+  and goes with the next key you press, on the keys or in the box (Super+t, Super+Enter, ...).
 - **Apps.** Open Firefox, open kitty, and run a Spotify show/hide script.
 - **Media.** Play/pause, next, previous, volume up and down, mute. These are sent
   as real media keys, so your compositor binds handle them (and show their OSD).
