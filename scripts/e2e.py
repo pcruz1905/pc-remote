@@ -228,7 +228,9 @@ def test_rejects(ws: Ws) -> None:
 
 
 def test_super_keys() -> None:
-    from pcremote.commands import Key, parse
+    from pcremote.commands import Key, Launch, parse
+    check("the sync button's message is accepted", parse('{"k":"app","n":"sync"}') == Launch("sync"))
+    check("an unknown app is still refused", parse('{"k":"app","n":"sync; rm"}') is None)
     check("Super+t is the keys Super and T", parse('{"k":"super","n":"t"}') == Key((125, 20)))
     check("Super+Enter is the keys Super and Enter", parse('{"k":"super","n":"enter"}') == Key((125, 28)))
     check("Super+Right is the keys Super and Right", parse('{"k":"super","n":"right"}') == Key((125, 106)))

@@ -371,7 +371,7 @@ document.addEventListener("click", (e) => {
   else if (key) link.send({ k: "key", n: key.dataset.key });
   if (app) {
     link.send({ k: "app", n: app.dataset.app });
-    toast(app.dataset.app === "spotify" ? "Spotify" : `Opening ${app.querySelector(".app-name").textContent}`);
+    toast(app.dataset.toast ?? `Opening ${app.querySelector(".app-name").textContent}`);
   }
 });
 

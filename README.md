@@ -19,7 +19,8 @@ library server, with no dependencies to install.
   and goes with the next key you press, on the keys or in the box (Super+t, Super+Enter, ...).
 - **Apps.** Open Firefox, open kitty, and run a Spotify show/hide script.
 - **Media.** Play/pause, next, previous, volume up and down, mute. These are sent
-  as real media keys, so your compositor binds handle them (and show their OSD).
+  as real media keys, so your compositor binds handle them (and show their OSD). **Sync music**
+  starts the user service `music-sync.service`, if you have one.
 
 ## Requirements
 

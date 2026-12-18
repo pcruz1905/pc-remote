@@ -17,6 +17,7 @@ LAUNCH_ARGV: dict[AppName, tuple[str, ...]] = {
     "firefox": ("hyprctl", "dispatch", 'hl.dsp.exec_cmd("firefox")'),
     "kitty": ("hyprctl", "dispatch", 'hl.dsp.exec_cmd("kitty")'),
     "spotify": (str(SPOTIFY_TOGGLE),),
+    "sync": ("systemctl", "--user", "start", "--no-block", "music-sync.service"),
 }
 
 
