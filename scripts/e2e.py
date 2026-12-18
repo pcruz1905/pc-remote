@@ -86,6 +86,22 @@ class Ws:
         first, second = self.sock.recv(2)
         return json.loads(self.sock.recv(second & 0x7F))
 
+    def recv_exact(self, size: int) -> bytes:
+        data = b""
+        while len(data) < size:
+            chunk = self.sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("socket closed")
+            data += chunk
+        return data
+
+    def recv_frame(self) -> tuple[int, bytes]:
+        first, second = self.recv_exact(2)
+        length = second & 0x7F
+        if length == 126:
+            length = struct.unpack("!H", self.recv_exact(2))[0]
+        return first & 0x0F, self.recv_exact(length)
+
     def close(self) -> None:
         self.sock.close()
 
@@ -212,8 +228,51 @@ def test_rejects(ws: Ws) -> None:
     check("unknown actions are ignored and the session survives", ws.recv() == {"k": "pong", "id": 7})
 
 
+def default_sink() -> str:
+    return subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True).stdout.strip()
+
+
+def sink_names() -> str:
+    return subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True).stdout
+
+
+def test_phone_sound(ws: Ws) -> None:
+    before = default_sink()
+    ws.send({"k": "audio", "on": True})
+    opcode, payload = ws.recv_frame()
+    check("audio on is acknowledged", opcode == 1 and json.loads(payload) == {"k": "audio", "on": True})
+    check("PC output moved to the phone sink", default_sink() == "pcr_phone")
+    tone = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-re", "-f", "lavfi", "-i",
+                             "sine=frequency=440:duration=1.5", "-f", "pulse", "pcr_phone"])
+    frames: list[bytes] = []
+    started = time.monotonic()
+    while time.monotonic() - started < 2.0:
+        opcode, payload = ws.recv_frame()
+        if opcode == 2:
+            frames.append(payload)
+    tone.wait()
+    check(f"frames are 10 ms of 48 kHz stereo ({len(frames)} received)", len(frames) > 100 and all(len(f) == 1920 for f in frames))
+    samples = struct.unpack(f"<{len(frames[0]) // 2}h", frames[0])
+    peak = max(max(abs(s) for s in struct.unpack(f"<{len(f) // 2}h", f)) for f in frames)
+    check(f"the tone is audible in the stream (peak {peak})", peak > 3000 and len(samples) == 960)
+    ws.send({"k": "audio", "on": False})
+    while True:
+        opcode, payload = ws.recv_frame()
+        if opcode == 1 and json.loads(payload).get("k") == "audio":
+            break
+    check("audio off restores the previous output", default_sink() == before)
+    check("the phone sink is removed", "pcr_phone" not in sink_names())
+
+
 def main() -> None:
     SCRATCH.mkdir(parents=True, exist_ok=True)
+    if "--sound" in sys.argv:
+        ws = Ws(f"?t={TOKEN}")
+        test_phone_sound(ws)
+        ws.close()
+        failed = [name for name, ok in results if not ok]
+        print(f"\n{len(results) - len(failed)}/{len(results)} passed")
+        sys.exit(1 if failed else 0)
     test_auth()
     ws = Ws(f"?t={TOKEN}")
     check("WebSocket with token and own Origin is 101", ws.status == 101)

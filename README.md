@@ -19,6 +19,10 @@ library server, with no dependencies to install.
 - **Apps.** Open Firefox, open kitty, and run a Spotify show/hide script.
 - **Media.** Play/pause, next, previous, volume up and down, mute. These are sent
   as real media keys, so your compositor binds handle them (and show their OSD).
+- **PC sound on the phone.** One button in Media sends what the PC plays to the phone, as raw
+  48 kHz stereo over the same WebSocket, so headphones paired to the phone work anywhere in
+  the house. The PC speakers go quiet while it is on. There is no codec, and the phone keeps
+  about 40 ms buffered, growing by 10 ms after each dropout. It needs `pactl` and `parec`.
 
 ## Requirements
 

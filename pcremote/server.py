@@ -9,7 +9,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import auth, ws
-from .commands import Key, Type, parse
+from .audio import AudioError, PhoneAudio
+from .commands import Key, PhoneSound, Type, parse
 from .executor import Executor
 from .network import Endpoint
 
@@ -178,6 +179,7 @@ class App:
 
     async def _session(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         held: set[int] = set()
+        sound = PhoneAudio(writer)
         window_start, count = time.monotonic(), 0
         try:
             while True:
@@ -195,13 +197,14 @@ class App:
                     window_start, count = now, 0
                 count += 1
                 if count <= MAX_MESSAGES_PER_S:
-                    await self._dispatch(payload, held, writer)
+                    await self._dispatch(payload, held, writer, sound)
         except ws.ProtocolError as error:
             log.warning("websocket protocol error: %s", error)
         except TimeoutError:
             log.info("websocket idle for %ss, closing", IDLE_TIMEOUT_S)
         finally:
             self._executor.release(held)
+            await sound.stop()
 
     def _keyboard_done(self, task: asyncio.Task) -> None:
         self._tasks.discard(task)
@@ -210,10 +213,22 @@ class App:
         elif not task.cancelled() and task.exception() is not None:
             raise task.exception()
 
-    async def _dispatch(self, payload: bytes, held: set[int], writer: asyncio.StreamWriter) -> None:
+    async def _phone_sound(self, command: PhoneSound, sound: PhoneAudio, writer: asyncio.StreamWriter) -> None:
+        try:
+            await (sound.start() if command.on else sound.stop())
+            reply = {"k": "audio", "on": command.on}
+        except AudioError as error:
+            log.error("phone sound failed: %s", error)
+            reply = {"k": "err", "m": "Could not capture the PC sound"}
+        writer.write(ws.encode(ws.OP_TEXT, json.dumps(reply).encode()))
+
+    async def _dispatch(self, payload: bytes, held: set[int], writer: asyncio.StreamWriter, sound: PhoneAudio) -> None:
         command = parse(payload.decode("utf-8", errors="replace"))
         if command is None:
             log.debug("ignored message %r", payload[:80])
+            return
+        if isinstance(command, PhoneSound):
+            await self._phone_sound(command, sound, writer)
             return
         if isinstance(command, (Key, Type)):
             task = asyncio.create_task(self._executor.execute(command, held))
