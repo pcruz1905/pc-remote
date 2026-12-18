@@ -47,7 +47,7 @@ const link = (() => {
   let retryTimer = 0;
   let pingTimer = 0;
   let lastSeen = 0;
-  const hooks = { onOpen() {}, onFrame() {} };
+  const hooks = { onOpen() {}, onAnswer() {} };
 
   function setState(state, text) {
     status.dataset.state = state;
@@ -67,7 +67,6 @@ const link = (() => {
     drop();
     setState("connecting", "Connecting");
     const s = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(token || "")}`);
-    s.binaryType = "arraybuffer";
     socket = s;
     s.onopen = () => {
       retryMs = 150;
@@ -77,13 +76,7 @@ const link = (() => {
       pingTimer = setInterval(ping, PING_MS);
       hooks.onOpen();
     };
-    s.onmessage = (event) => {
-      if (typeof event.data === "string") receive(JSON.parse(event.data));
-      else {
-        lastSeen = performance.now();
-        hooks.onFrame(event.data);
-      }
-    };
+    s.onmessage = (event) => receive(JSON.parse(event.data));
     s.onclose = () => {
       drop();
       setState("offline", "Offline");
@@ -100,6 +93,7 @@ const link = (() => {
     lastSeen = performance.now();
     if (msg.k === "pong") setState("live", `${Math.max(1, Math.round(performance.now() - msg.id))} ms`);
     if (msg.k === "err") toast(msg.m);
+    if (msg.k === "audio" && msg.answer) hooks.onAnswer(msg.answer);
   }
 
   function ping() {
@@ -331,86 +325,80 @@ const pad = (() => {
 
 /* Sound on the phone */
 
-/* Each 10 ms piece of the PC's sound is scheduled for the exact moment it should play. It starts START_S
-   ahead, adds GROW_S of cushion after every dropout, and drops pieces if it ever runs SLACK_S ahead. */
+/* The PC sends its sound as a WebRTC call that only the phone listens to. The browser's own audio engine does
+   the buffering and fills small gaps, which it does far better than anything written on top of Web Audio. */
 const phoneSound = (() => {
-  const SOURCE_RATE = 48000;
-  const START_S = 0.04;
-  const GROW_S = 0.01;
-  const CEILING_S = 0.12;
-  const SLACK_S = 0.06;
+  const GATHER_MS = 1500;
+  const REPORT_MS = 500;
   const button = $("#phone-sound");
   const state = $("#phone-sound-state");
   const output = $("#phone-audio");
-  let context = null;
-  let destination = null;
-  let nextAt = 0;
-  let lead = START_S;
+  let call = null;
   let wanted = false;
   let meter = 0;
+  let last = { delay: 0, count: 0 };
 
   function show(text) {
     button.setAttribute("aria-pressed", String(wanted));
     state.textContent = text;
   }
 
-  function audioContext() {
-    try {
-      return new AudioContext({ latencyHint: "interactive", sampleRate: SOURCE_RATE });
-    } catch (error) {
-      if (error instanceof DOMException) return new AudioContext({ latencyHint: "interactive" });
-      throw error;
-    }
+  function gathered(connection) {
+    return new Promise((resolve) => {
+      const done = () => connection.iceGatheringState === "complete" && resolve();
+      connection.addEventListener("icegatheringstatechange", done);
+      setTimeout(resolve, GATHER_MS);
+      done();
+    });
   }
 
-  function play(data) {
-    const pcm = new Int16Array(data);
-    const frames = pcm.length >> 1;
-    const now = context.currentTime;
-    if (nextAt === 0) {
-      nextAt = now + lead;
-    } else if (nextAt < now) {
-      lead = Math.min(lead + GROW_S, CEILING_S);
-      nextAt = now + lead;
-    } else if (nextAt - now > lead + SLACK_S) {
-      return;
+  async function bufferMs(connection) {
+    for (const report of (await connection.getStats()).values()) {
+      if (report.type !== "inbound-rtp" || report.kind !== "audio") continue;
+      const ms = report.jitterBufferEmittedCount > last.count
+        ? ((report.jitterBufferDelay - last.delay) / (report.jitterBufferEmittedCount - last.count)) * 1000
+        : null;
+      last = { delay: report.jitterBufferDelay, count: report.jitterBufferEmittedCount };
+      return ms;
     }
-    const buffer = context.createBuffer(2, frames, SOURCE_RATE);
-    const left = buffer.getChannelData(0);
-    const right = buffer.getChannelData(1);
-    for (let i = 0; i < frames; i++) {
-      left[i] = pcm[2 * i] / 32768;
-      right[i] = pcm[2 * i + 1] / 32768;
-    }
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(destination);
-    source.start(nextAt);
-    nextAt += frames / SOURCE_RATE;
+    return null;
+  }
+
+  async function connect() {
+    const connection = new RTCPeerConnection({ iceServers: [] });
+    call = connection;
+    connection.addTransceiver("audio", { direction: "recvonly" });
+    connection.ontrack = (event) => {
+      output.srcObject = event.streams[0];
+      output.play();
+    };
+    await connection.setLocalDescription(await connection.createOffer());
+    await gathered(connection);
+    link.send({ k: "audio", on: true, offer: connection.localDescription.sdp });
   }
 
   async function start() {
-    context = audioContext();
-    destination = context.createMediaStreamDestination();
-    output.srcObject = destination.stream;
-    await output.play();
-    nextAt = 0;
-    lead = START_S;
     wanted = true;
-    link.hooks.onFrame = play;
-    meter = setInterval(() => show(`${Math.max(0, Math.round((nextAt - context.currentTime) * 1000))} ms`), 300);
-    show("starting");
-    link.send({ k: "audio", on: true });
+    last = { delay: 0, count: 0 };
+    show("connecting");
+    meter = setInterval(async () => {
+      const ms = call ? await bufferMs(call) : null;
+      if (ms !== null) show(`${Math.round(ms)} ms`);
+    }, REPORT_MS);
+    await connect();
+  }
+
+  function hangUp() {
+    if (call) call.close();
+    call = null;
+    output.srcObject = null;
   }
 
   function stop() {
     wanted = false;
     clearInterval(meter);
-    link.hooks.onFrame = () => {};
     link.send({ k: "audio", on: false });
-    output.srcObject = null;
-    if (context) context.close();
-    context = null;
+    hangUp();
     show("off");
   }
 
@@ -425,11 +413,14 @@ const phoneSound = (() => {
     }
   });
 
+  link.hooks.onAnswer = (sdp) => {
+    if (call) call.setRemoteDescription({ type: "answer", sdp });
+  };
+
   link.hooks.onOpen = () => {
     if (!wanted) return;
-    context.resume();
-    nextAt = 0;
-    link.send({ k: "audio", on: true });
+    hangUp();
+    connect();
   };
 })();
 

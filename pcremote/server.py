@@ -179,7 +179,7 @@ class App:
 
     async def _session(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         held: set[int] = set()
-        sound = PhoneAudio(writer)
+        sound = PhoneAudio()
         window_start, count = time.monotonic(), 0
         try:
             while True:
@@ -215,8 +215,11 @@ class App:
 
     async def _phone_sound(self, command: PhoneSound, sound: PhoneAudio, writer: asyncio.StreamWriter) -> None:
         try:
-            await (sound.start() if command.on else sound.stop())
-            reply = {"k": "audio", "on": command.on}
+            if command.offer is None:
+                await sound.stop()
+                reply = {"k": "audio", "on": False}
+            else:
+                reply = {"k": "audio", "on": True, "answer": await sound.start(command.offer)}
         except AudioError as error:
             log.error("phone sound failed: %s", error)
             reply = {"k": "err", "m": "Could not capture the PC sound"}
